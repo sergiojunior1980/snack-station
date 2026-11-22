@@ -10,7 +10,7 @@ import { canUseMenu, roleLabel, type MenuId, type Role } from "@/lib/roles";
 import { cn } from "@/lib/utils";
 import { clearSessionMark } from "@/lib/browser-session";
 import { BrowserSession } from "@/components/browser-session";
-import { FiskBuddy } from "@/components/fisk-buddy";
+import { FiskBuddy, isFiskShop } from "@/components/fisk-buddy";
 import { logout } from "@/server/actions";
 
 type NavChild = { href: string; label: string; admin?: boolean; hash?: string; children?: NavChild[] };
@@ -338,7 +338,7 @@ export function AppShell({
         </nav>
         </div>
       </div>
-      <FiskBuddy />
+      {isFiskShop(shopName) ? <FiskBuddy /> : null}
     </div>
     </BrowserSession>
   );

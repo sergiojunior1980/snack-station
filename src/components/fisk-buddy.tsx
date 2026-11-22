@@ -10,6 +10,10 @@ const ORDER = [0, 1, 2, 3];
 const STAND = 3;
 const FIRE_COLORS = ["#ffe14a", "#ff4b4b", "#fff7f7", "#7ec8ff", "#ff8ad4"];
 
+export function isFiskShop(name: string) {
+  return name.trim().toLocaleLowerCase("pt-BR") === "fisk";
+}
+
 export function celebrateSale() {
   if (typeof window === "undefined") return;
   window.dispatchEvent(new Event("snack-sale"));
