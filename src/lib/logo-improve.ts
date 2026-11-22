@@ -1,9 +1,28 @@
 const MAX_SIDE = 1400;
 
-export type ImprovedLogo = {
-  file: File | null;
-  note: string;
+export type LogoChoice = {
+  id: string;
+  label: string;
+  file: File;
 };
+
+const choiceSets = [
+  [
+    { id: "ampliada", label: "Ampliada" },
+    { id: "faixa", label: "Faixa" },
+    { id: "selo", label: "Selo" },
+  ],
+  [
+    { id: "empilhada", label: "Empilhada" },
+    { id: "clara", label: "Clara" },
+    { id: "marcante", label: "Marcante" },
+  ],
+  [
+    { id: "lateral", label: "Lateral" },
+    { id: "compacta", label: "Compacta" },
+    { id: "quadro", label: "Quadro" },
+  ],
+] as const;
 
 function sampleEdge(data: Uint8ClampedArray, width: number, height: number) {
   const indexes: number[] = [];
@@ -144,90 +163,9 @@ function palette(data: Uint8ClampedArray) {
   return { accent: from(accentBucket), ink: from(inkBucket ?? accentBucket) };
 }
 
-function projection(data: Uint8ClampedArray, width: number, bounds: { left: number; top: number; right: number; bottom: number }, axis: "x" | "y") {
-  const length = axis === "x" ? bounds.right - bounds.left : bounds.bottom - bounds.top;
-  const counts = new Array<number>(length).fill(0);
-  for (let y = bounds.top; y < bounds.bottom; y += 1) {
-    for (let x = bounds.left; x < bounds.right; x += 1) {
-      if (data[(y * width + x) * 4 + 3] < 20) continue;
-      counts[axis === "x" ? x - bounds.left : y - bounds.top] += 1;
-    }
-  }
-  return counts;
-}
-
-function splitGap(counts: number[]) {
-  const peak = Math.max(...counts, 1);
-  const quiet = peak * 0.06;
-  const startMin = Math.floor(counts.length * 0.16);
-  const endMax = Math.ceil(counts.length * 0.84);
-  let best: { at: number; length: number } | null = null;
-  let run = 0;
-  let runStart = 0;
-  const consider = (from: number, length: number) => {
-    if (length < counts.length * 0.045 || from < startMin || from + length > endMax) return;
-    if (!best || length > best.length) best = { at: from, length };
-  };
-  for (let index = 0; index <= counts.length; index += 1) {
-    if (index < counts.length && counts[index] <= quiet) {
-      if (run === 0) runStart = index;
-      run += 1;
-      continue;
-    }
-    if (run > 0) consider(runStart, run);
-    run = 0;
-  }
-  if (!best) return null;
-  const gap: { at: number; length: number } = best;
-  const before = counts.slice(0, gap.at).reduce((sum, value) => sum + value, 0);
-  const after = counts.slice(gap.at + gap.length).reduce((sum, value) => sum + value, 0);
-  if (before < peak * 3 || after < peak * 3) return null;
-  return gap;
-}
-
-function scan(data: Uint8ClampedArray, width: number, box: { left: number; top: number; right: number; bottom: number }) {
-  let left = box.right;
-  let top = box.bottom;
-  let right = box.left;
-  let bottom = box.top;
-  for (let y = box.top; y < box.bottom; y += 1) {
-    for (let x = box.left; x < box.right; x += 1) {
-      if (data[(y * width + x) * 4 + 3] < 20) continue;
-      if (x < left) left = x;
-      if (y < top) top = y;
-      if (x + 1 > right) right = x + 1;
-      if (y + 1 > bottom) bottom = y + 1;
-    }
-  }
-  if (right <= left || bottom <= top) return null;
-  return { left, top, right, bottom };
-}
-
 function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, width: number, height: number, radius: number) {
   ctx.beginPath();
   ctx.roundRect(x, y, width, height, radius);
-}
-
-function drawPiece(
-  ctx: CanvasRenderingContext2D,
-  source: HTMLCanvasElement,
-  piece: { left: number; top: number; right: number; bottom: number },
-  x: number,
-  y: number,
-  maxWidth: number,
-  maxHeight: number,
-) {
-  const width = piece.right - piece.left;
-  const height = piece.bottom - piece.top;
-  const scale = Math.min(maxWidth / width, maxHeight / height);
-  const drawnWidth = width * scale;
-  const drawnHeight = height * scale;
-  const drawnX = x;
-  const drawnY = y + (maxHeight - drawnHeight) / 2;
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = "high";
-  ctx.drawImage(source, piece.left, piece.top, width, height, drawnX, drawnY, drawnWidth, drawnHeight);
-  return { x: drawnX, y: drawnY, width: drawnWidth, height: drawnHeight };
 }
 
 function extractMark(data: Uint8ClampedArray) {
@@ -252,106 +190,105 @@ function extractMark(data: Uint8ClampedArray) {
   return kept > data.length / 4 * 0.012;
 }
 
-function markIsLight(data: Uint8ClampedArray) {
-  let kept = 0;
-  let light = 0;
-  for (let index = 0; index < data.length; index += 4) {
-    if (data[index + 3] < 140) continue;
-    kept += 1;
-    light += (data[index] + data[index + 1] + data[index + 2]) / 3;
-  }
-  return kept > 0 && light / kept > 165;
+function enlarge(
+  source: HTMLCanvasElement,
+  bounds: { left: number; top: number; right: number; bottom: number },
+) {
+  const width = Math.max(1, bounds.right - bounds.left);
+  const height = Math.max(1, bounds.bottom - bounds.top);
+  const scale = Math.max(980 / Math.max(width, height), 1);
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(width * scale);
+  canvas.height = Math.round(height * scale);
+  const context = canvas.getContext("2d");
+  if (!context) return canvas;
+  context.imageSmoothingEnabled = true;
+  context.imageSmoothingQuality = "high";
+  context.drawImage(source, bounds.left, bounds.top, width, height, 0, 0, canvas.width, canvas.height);
+  return canvas;
 }
 
-function modernCanvas(
-  source: HTMLCanvasElement,
-  data: Uint8ClampedArray,
-  bounds: { left: number; top: number; right: number; bottom: number },
-  accent: { red: number; green: number; blue: number },
-  lightMark: boolean,
-) {
-  const width = source.width;
-  const columns = projection(data, width, bounds, "x");
-  const rows = projection(data, width, bounds, "y");
-  const columnGap = splitGap(columns);
-  const rowGap = splitGap(rows);
-  const aspect = (bounds.right - bounds.left) / (bounds.bottom - bounds.top);
+function trimCanvas(source: HTMLCanvasElement) {
+  const context = source.getContext("2d", { willReadFrequently: true });
+  if (!context) return source;
+  const bounds = contentBounds(context.getImageData(0, 0, source.width, source.height).data, source.width, source.height);
+  if (!bounds) return source;
+  const pad = Math.max(16, Math.round(Math.max(source.width, source.height) * 0.035));
+  const left = Math.max(0, bounds.left - pad);
+  const top = Math.max(0, bounds.top - pad);
+  const width = Math.max(1, Math.min(source.width, bounds.right + pad) - left);
+  const height = Math.max(1, Math.min(source.height, bounds.bottom + pad) - top);
   const output = document.createElement("canvas");
-  const ctx = output.getContext("2d");
-  if (!ctx) return null;
-  const color = paint(accent);
-  const plate = () => {
-    if (!lightMark) return;
-    ctx.fillStyle = paint({
-      red: accent.red * 0.2 + 28,
-      green: accent.green * 0.16 + 18,
-      blue: accent.blue * 0.12 + 14,
-    });
-    roundRect(ctx, 16, 16, output.width - 32, output.height - 32, 46);
-    ctx.fill();
-  };
-
-  if (columnGap && aspect > 1.05) {
-    output.width = 1400;
-    output.height = 560;
-    const left = scan(data, width, { left: bounds.left, top: bounds.top, right: bounds.left + columnGap.at, bottom: bounds.bottom });
-    const right = scan(data, width, { left: bounds.left + columnGap.at + columnGap.length, top: bounds.top, right: bounds.right, bottom: bounds.bottom });
-    if (left && right) {
-      plate();
-      ctx.fillStyle = color;
-      roundRect(ctx, 28, 48, 18, 464, 9);
-      ctx.fill();
-      const symbol = drawPiece(ctx, source, left, 70, 36, 420, 488);
-      const text = drawPiece(ctx, source, right, symbol.x + symbol.width + 36, 48, 820, 420);
-      ctx.fillStyle = color;
-      roundRect(ctx, text.x, text.y + text.height + 18, Math.max(96, text.width * 0.38), 12, 6);
-      ctx.fill();
-      return output;
-    }
-  }
-
-  if (rowGap && aspect < 1.8) {
-    output.width = 860;
-    output.height = 860;
-    const upper = scan(data, width, { left: bounds.left, top: bounds.top, right: bounds.right, bottom: bounds.top + rowGap.at });
-    const lower = scan(data, width, { left: bounds.left, top: bounds.top + rowGap.at + rowGap.length, right: bounds.right, bottom: bounds.bottom });
-    if (upper && lower) {
-      plate();
-      const topPiece = drawPiece(ctx, source, upper, 110, 70, 640, 380);
-      ctx.fillStyle = color;
-      roundRect(ctx, output.width / 2 - 70, topPiece.y + topPiece.height + 28, 140, 12, 6);
-      ctx.fill();
-      drawPiece(ctx, source, lower, 80, topPiece.y + topPiece.height + 64, 700, 250);
-      return output;
-    }
-  }
-
-  if (aspect < 1.25) {
-    output.width = 760;
-    output.height = 760;
-    plate();
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 14;
-    roundRect(ctx, 46, 46, 668, 668, 88);
-    ctx.stroke();
-    drawPiece(ctx, source, bounds, 110, 110, 540, 500);
-    ctx.fillStyle = color;
-    roundRect(ctx, 300, 674, 160, 14, 7);
-    ctx.fill();
-    return output;
-  }
-
-  output.width = 1400;
-  output.height = 560;
-  plate();
-  ctx.fillStyle = color;
-  roundRect(ctx, 28, 48, 18, 464, 9);
-  ctx.fill();
-  const word = drawPiece(ctx, source, bounds, 72, 40, 1260, 440);
-  ctx.fillStyle = color;
-  roundRect(ctx, word.x, word.y + word.height + 16, Math.max(120, word.width * 0.34), 12, 6);
-  ctx.fill();
+  output.width = width;
+  output.height = height;
+  const outputContext = output.getContext("2d");
+  if (!outputContext) return source;
+  outputContext.drawImage(source, left, top, width, height, 0, 0, width, height);
   return output;
+}
+
+function dress(mark: HTMLCanvasElement, style: string, accent: { red: number; green: number; blue: number }) {
+  const color = paint(accent);
+  const dark = paint({ red: accent.red * 0.22 + 22, green: accent.green * 0.16 + 14, blue: accent.blue * 0.12 + 12 });
+  const light = paint({ red: Math.min(255, accent.red * 0.12 + 248), green: Math.min(255, accent.green * 0.1 + 246), blue: Math.min(255, accent.blue * 0.08 + 244) });
+  if (style === "ampliada" || style === "compacta") return mark;
+  if (style === "faixa" || style === "lateral") {
+    const rail = Math.max(22, Math.round(mark.height * (style === "lateral" ? 0.2 : 0.09)));
+    const gap = Math.round(mark.height * 0.07);
+    const canvas = document.createElement("canvas");
+    canvas.width = rail + gap + mark.width;
+    canvas.height = mark.height;
+    const context = canvas.getContext("2d");
+    if (!context) return mark;
+    context.fillStyle = color;
+    const railHeight = Math.round(mark.height * 0.86);
+    roundRect(context, 0, Math.round((mark.height - railHeight) / 2), rail, railHeight, rail / 2);
+    context.fill();
+    context.drawImage(mark, rail + gap, 0);
+    return canvas;
+  }
+  if (style === "selo" || style === "quadro") {
+    const pad = Math.round(Math.min(mark.width, mark.height) * (style === "quadro" ? 0.18 : 0.1));
+    const canvas = document.createElement("canvas");
+    canvas.width = mark.width + pad * 2;
+    canvas.height = mark.height + pad * 2;
+    const context = canvas.getContext("2d");
+    if (!context) return mark;
+    context.strokeStyle = color;
+    context.lineWidth = Math.max(12, Math.round(pad * 0.4));
+    roundRect(context, context.lineWidth, context.lineWidth, canvas.width - context.lineWidth * 2, canvas.height - context.lineWidth * 2, Math.max(24, pad));
+    context.stroke();
+    context.drawImage(mark, pad, pad);
+    return canvas;
+  }
+  if (style === "empilhada") {
+    const bar = Math.max(16, Math.round(mark.width * 0.045));
+    const gap = bar * 2;
+    const canvas = document.createElement("canvas");
+    canvas.width = mark.width;
+    canvas.height = bar * 2 + gap * 2 + mark.height;
+    const context = canvas.getContext("2d");
+    if (!context) return mark;
+    context.fillStyle = color;
+    const barWidth = Math.round(mark.width * 0.46);
+    roundRect(context, (mark.width - barWidth) / 2, 0, barWidth, bar, bar / 2);
+    context.fill();
+    context.drawImage(mark, 0, bar + gap);
+    roundRect(context, (mark.width - barWidth) / 2, bar + gap + mark.height + gap, barWidth, bar, bar / 2);
+    context.fill();
+    return canvas;
+  }
+  const pad = Math.round(Math.min(mark.width, mark.height) * 0.14);
+  const canvas = document.createElement("canvas");
+  canvas.width = mark.width + pad * 2;
+  canvas.height = mark.height + pad * 2;
+  const context = canvas.getContext("2d");
+  if (!context) return mark;
+  context.fillStyle = style === "marcante" ? dark : light;
+  roundRect(context, 0, 0, canvas.width, canvas.height, Math.max(28, pad));
+  context.fill();
+  context.drawImage(mark, pad, pad);
+  return canvas;
 }
 
 function pngFile(canvas: HTMLCanvasElement) {
@@ -366,9 +303,9 @@ function pngFile(canvas: HTMLCanvasElement) {
   });
 }
 
-export async function improveUploadedLogo(source: Blob | string): Promise<ImprovedLogo> {
+export async function improveLogoChoices(source: Blob | string, round = 0): Promise<{ choices: LogoChoice[]; note: string }> {
   const blob = typeof source === "string" ? await (await fetch(source)).blob() : source;
-  if (!blob.size) return { file: null, note: "Não foi possível ler a logo." };
+  if (!blob.size) return { choices: [], note: "Não foi possível ler a logo." };
   const bitmap = await createImageBitmap(blob);
   const scale = Math.min(1, MAX_SIDE / Math.max(bitmap.width, bitmap.height));
   const width = Math.max(1, Math.round(bitmap.width * scale));
@@ -377,7 +314,7 @@ export async function improveUploadedLogo(source: Blob | string): Promise<Improv
   canvas.width = width;
   canvas.height = height;
   const context = canvas.getContext("2d", { willReadFrequently: true });
-  if (!context) return { file: null, note: "Não foi possível ler a logo." };
+  if (!context) return { choices: [], note: "Não foi possível ler a logo." };
   context.drawImage(bitmap, 0, 0, width, height);
   bitmap.close();
   const image = context.getImageData(0, 0, width, height);
@@ -392,14 +329,18 @@ export async function improveUploadedLogo(source: Blob | string): Promise<Improv
     image.data.set(original);
   }
   const bounds = contentBounds(image.data, width, height);
-  if (!bounds) return { file: null, note: "Não foi possível ler a logo." };
+  if (!bounds) return { choices: [], note: "Não foi possível ler a logo." };
   context.putImageData(image, 0, 0);
+  const mark = enlarge(canvas, bounds);
   const colors = palette(image.data);
-  const output = modernCanvas(canvas, image.data, bounds, colors.accent, markIsLight(image.data));
-  if (!output) return { file: null, note: "Não foi possível ler a logo." };
-  const file = await pngFile(output);
+  const styles = choiceSets[((round % choiceSets.length) + choiceSets.length) % choiceSets.length];
+  const choices: LogoChoice[] = [];
+  for (const style of styles) {
+    const file = await pngFile(trimCanvas(dress(mark, style.id, colors.accent)));
+    choices.push({ id: `${style.id}-${round}`, label: style.label, file });
+  }
   return {
-    file,
-    note: "A nova logo segue o layout da que você enviou, com um desenho mais moderno. Salve para substituir.",
+    choices,
+    note: "Escolha uma opção. Se nenhuma servir, peça outras. A logo da loja só muda quando você usar a escolhida.",
   };
 }

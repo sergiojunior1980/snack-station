@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { improveUploadedLogo } from "@/lib/logo-improve";
+import { improveLogoChoices, type LogoChoice } from "@/lib/logo-improve";
 import { createLogoOptions, type LogoOption } from "@/lib/logo-mark";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
@@ -20,8 +20,9 @@ export function LogoMaker({
   onChoose: (file: File) => void;
   onClear?: () => void;
 }) {
-  const [draft, setDraft] = useState<{ file: File; url: string } | null>(null);
-  const [applied, setApplied] = useState(false);
+  const [choices, setChoices] = useState<Array<LogoChoice & { url: string }>>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [round, setRound] = useState(0);
   const [name, setName] = useState(shopName);
   const [options, setOptions] = useState<LogoOption[]>([]);
   const [chosen, setChosen] = useState<string | null>(null);
@@ -35,81 +36,108 @@ export function LogoMaker({
       <div className="space-y-2 rounded-xl border border-dashed p-3">
         <div>
           <p className="text-sm font-medium">Melhorar a logo</p>
-          <p className="text-xs text-muted-foreground">O sistema lê a logo, aumenta o que estiver pequeno e mostra uma prévia grande. A logo da loja só muda se você usar essa versão e salvar.</p>
+          <p className="text-xs text-muted-foreground">O sistema mostra três logos grandes. Peça outras se quiser comparar de novo. A loja só muda quando você usar a opção escolhida.</p>
         </div>
-        <Button
-          type="button"
-          variant="outline"
-          disabled={busy}
-          onClick={() => {
-            const source = logoFile ?? logoUrl;
-            if (!source) return;
-            setBusy(true);
-            setNote(null);
-            setApplied(false);
-            onClear?.();
-            void improveUploadedLogo(source)
-              .then((result) => {
-                if (!result.file) {
+        <div className="flex flex-wrap gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            disabled={busy}
+            onClick={() => {
+              const source = logoFile ?? logoUrl;
+              if (!source) return;
+              setBusy(true);
+              setNote(null);
+              setSelectedId(null);
+              onClear?.();
+              void improveLogoChoices(source, 0)
+                .then((result) => {
+                  setChoices((current) => {
+                    current.forEach((choice) => URL.revokeObjectURL(choice.url));
+                    return result.choices.map((choice) => ({ ...choice, url: URL.createObjectURL(choice.file) }));
+                  });
+                  setRound(0);
+                  setNoteTone(result.choices.length ? "info" : "error");
+                  setNote(result.choices.length ? result.note : "Não foi possível ler a logo.");
+                })
+                .catch(() => {
                   setNoteTone("error");
-                  setNote(result.note);
+                  setNote("Não foi possível ler a logo. Envie o arquivo de novo para melhorar.");
+                })
+                .finally(() => setBusy(false));
+            }}
+          >
+            {busy ? "Criando…" : "Melhorar logo"}
+          </Button>
+          {choices.length ? (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy}
+              onClick={() => {
+                const source = logoFile ?? logoUrl;
+                if (!source) return;
+                const nextRound = round + 1;
+                setBusy(true);
+                setNote(null);
+                setSelectedId(null);
+                onClear?.();
+                void improveLogoChoices(source, nextRound)
+                  .then((result) => {
+                    setChoices((current) => {
+                      current.forEach((choice) => URL.revokeObjectURL(choice.url));
+                      return result.choices.map((choice) => ({ ...choice, url: URL.createObjectURL(choice.file) }));
+                    });
+                    setRound(nextRound);
+                    setNoteTone(result.choices.length ? "info" : "error");
+                    setNote(result.choices.length ? "Outras três opções. Escolha a que ficar melhor." : "Não foi possível ler a logo.");
+                  })
+                  .catch(() => {
+                    setNoteTone("error");
+                    setNote("Não foi possível criar outras opções.");
+                  })
+                  .finally(() => setBusy(false));
+              }}
+            >
+              Outras opções
+            </Button>
+          ) : null}
+        </div>
+        {choices.length ? (
+          <div className="space-y-3">
+            {choices.map((choice) => {
+              const selected = selectedId === choice.id;
+              return (
+                <button
+                  key={choice.id}
+                  type="button"
+                  className={cn("w-full rounded-2xl border bg-white p-4 text-left", selected ? "border-primary ring-2 ring-primary" : "border-border")}
+                  onClick={() => setSelectedId(choice.id)}
+                >
+                  <span className="mb-2 block text-xs text-muted-foreground">{choice.label}</span>
+                  <img src={choice.url} alt={choice.label} className="mx-auto h-48 w-full object-contain" />
+                  {selected ? <img src={choice.url} alt="" className="mt-3 h-16 w-auto max-w-full object-contain" /> : null}
+                </button>
+              );
+            })}
+            <Button
+              type="button"
+              disabled={!selectedId}
+              onClick={(event) => {
+                const choice = choices.find((item) => item.id === selectedId);
+                if (!choice) {
+                  setNoteTone("error");
+                  setNote("Escolha uma das opções antes de usar.");
                   return;
                 }
-                setDraft((current) => {
-                  if (current) URL.revokeObjectURL(current.url);
-                  return { file: result.file as File, url: URL.createObjectURL(result.file as File) };
-                });
+                onChoose(choice.file);
                 setNoteTone("info");
-                setNote("Esta é só a prévia. A logo do sistema continua a atual até você usar esta versão e salvar.");
-              })
-              .catch(() => {
-                setNoteTone("error");
-                setNote("Não foi possível ler a logo. Envie o arquivo de novo para melhorar.");
-              })
-              .finally(() => setBusy(false));
-          }}
-        >
-          {busy ? "Melhorando…" : "Melhorar logo"}
-        </Button>
-        {draft ? (
-          <div className="space-y-3">
-            <div className="rounded-2xl border bg-white p-4">
-              <p className="mb-2 text-xs text-muted-foreground">Logo melhorada</p>
-              <img src={draft.url} alt="Prévia da logo melhorada" className="mx-auto h-56 w-full object-contain" />
-            </div>
-            <div className="rounded-xl border bg-card px-4 py-3">
-              <p className="mb-2 text-xs text-muted-foreground">Como fica no sistema</p>
-              <img src={draft.url} alt="Prévia no cabeçalho" className="h-14 max-w-[13rem] object-contain" />
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <Button
-                type="button"
-                onClick={() => {
-                  onChoose(draft.file);
-                  setApplied(true);
-                  setNoteTone("info");
-                  setNote("Prévia confirmada. Salve a aparência para aplicar no sistema.");
-                }}
-              >
-                Usar esta logo
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => {
-                  setDraft((current) => {
-                    if (current) URL.revokeObjectURL(current.url);
-                    return null;
-                  });
-                  setApplied(false);
-                  setNote(null);
-                  onClear?.();
-                }}
-              >
-                Descartar
-              </Button>
-            </div>
-            {applied ? null : <p className="text-xs text-muted-foreground">Ainda não alterou a logo da loja.</p>}
+                setNote("Aplicando esta logo na loja…");
+                event.currentTarget.form?.requestSubmit();
+              }}
+            >
+              Usar esta logo
+            </Button>
           </div>
         ) : null}
         {note ? <p className={noteTone === "error" ? "text-sm text-destructive" : "text-sm text-muted-foreground"}>{note}</p> : null}
