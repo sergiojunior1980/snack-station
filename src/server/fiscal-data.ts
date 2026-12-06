@@ -37,6 +37,7 @@ export async function salesForXml(from: Date, to: Date) {
   const { data } = await supabase
     .from("sales")
     .select("id, created_at, total_cents, sale_items(product_id, product_name, quantity, unit_price_cents, total_cents), sale_payments(payment_method, amount_cents)")
+    .is("cancelled_at", null)
     .gte("created_at", from.toISOString())
     .lt("created_at", to.toISOString())
     .order("created_at", { ascending: true })

@@ -56,17 +56,19 @@ export default async function HomePage() {
             <ul className="space-y-2">
               {sales.map((sale) => {
                 const items = (sale.sale_items as { product_name: string; quantity: number }[]) ?? [];
+                const cancelled = Boolean(sale.cancelled_at);
                 return (
                   <li key={sale.id} className="rounded-2xl border bg-card px-4 py-3">
                     <div className="flex items-center justify-between gap-3">
-                      <p className="font-medium">{formatBRL(sale.total_cents)}</p>
-                      <Badge>{paymentLabel(sale.payment_method)}</Badge>
+                      <p className={`font-medium ${cancelled ? "text-muted-foreground line-through" : ""}`}>{formatBRL(sale.total_cents)}</p>
+                      {cancelled ? <Badge tone="high">Cancelada</Badge> : <Badge>{paymentLabel(sale.payment_method)}</Badge>}
                     </div>
-                    <p className="mt-1 text-sm text-muted-foreground">
+                    <p className={`mt-1 text-sm text-muted-foreground ${cancelled ? "line-through" : ""}`}>
                       {items.map((item) => `${item.quantity}× ${item.product_name}`).join(", ")}
                     </p>
                     <p className="mt-1 text-xs text-muted-foreground">
                       {sale.seller_name} · {formatDateTime(sale.created_at)}
+                      {cancelled && sale.cancelled_at ? ` · cancelada ${formatDateTime(sale.cancelled_at)}` : ""}
                     </p>
                   </li>
                 );

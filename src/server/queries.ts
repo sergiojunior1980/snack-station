@@ -417,6 +417,7 @@ export async function cashClosingReport(sessionId?: string) {
       supabase
         .from("sales")
         .select("id, total_cents, payment_method, seller_name, created_at, sale_items(product_id, product_name, quantity, total_cents), sale_payments(payment_method, amount_cents)")
+        .is("cancelled_at", null)
         .gte("created_at", startIso)
         .lt("created_at", endIso)
         .order("created_at", { ascending: true })
@@ -684,7 +685,7 @@ export async function recentSales(limit = 8) {
   if (!supabase) return [];
   const { data } = await supabase
     .from("sales")
-    .select("id, total_cents, payment_method, seller_name, created_at, sale_items(product_name, quantity), sale_payments(payment_method, amount_cents)")
+    .select("id, total_cents, payment_method, seller_name, created_at, cancelled_at, sale_items(product_name, quantity), sale_payments(payment_method, amount_cents)")
     .order("created_at", { ascending: false })
     .limit(limit);
   return data ?? [];
@@ -709,6 +710,7 @@ export async function financeEntries(from: Date, to: Date) {
     supabase
       .from("sales")
       .select("id, total_cents, payment_method, seller_name, created_at")
+      .is("cancelled_at", null)
       .gte("created_at", from.toISOString())
       .lt("created_at", to.toISOString())
       .order("created_at", { ascending: false })
@@ -797,6 +799,7 @@ async function sessionSales(
     const { data, error } = await supabase
       .from("sales")
       .select("total_cents, payment_method, sale_payments(payment_method, amount_cents)")
+      .is("cancelled_at", null)
       .gte("created_at", openedAt)
       .lt("created_at", closedAt)
       .order("id", { ascending: true })
@@ -893,23 +896,26 @@ export async function stockBoard() {
     .select("id, name, stock_quantity, avg_cost_cents, cost_price_cents, active, is_combo")
     .order("name");
   if (error) return { products: [], lots: [], movements: [], ready: false };
-  const [{ data: lots }, { data: movements }, { data: parts }] = await Promise.all([
+  const [{ data: lots }, { data: movements }, { data: parts }, { data: boughtRows }, { data: soldRows }] = await Promise.all([
     supabase
       .from("stock_lots")
       .select("id, product_id, quantity_remaining, unit_cost_cents, received_on, expires_on, supplier")
       .gt("quantity_remaining", 0)
       .order("expires_on", { ascending: true, nullsFirst: false })
-      .limit(40),
+      .limit(80),
     supabase
       .from("stock_movements")
       .select("id, product_id, direction, quantity, unit_cost_cents, received_on, expires_on, reason, note, avg_cost_cents_after, created_at")
       .order("created_at", { ascending: false })
-      .limit(20),
+      .limit(80),
     supabase.from("product_components").select("combo_id, product_id, quantity"),
+    supabase.from("purchase_items").select("product_id, quantity"),
+    supabase.from("sale_items").select("product_id, quantity, sales!inner(cancelled_at)").is("sales.cancelled_at", null),
   ]);
   const rows = (products ?? []) as (StockProduct & { is_combo?: boolean })[];
   const stock = new Map(rows.map((product) => [product.id, product.stock_quantity]));
   const pieces = (parts ?? []) as { combo_id: string; product_id: string; quantity: number }[];
+  const ledger = stockLedger(rows, pieces, boughtRows ?? [], soldRows ?? []);
   return {
     ready: true,
     products: rows.map((product) => {
@@ -920,17 +926,45 @@ export async function stockBoard() {
         avg_cost_cents: product.avg_cost_cents,
         cost_price_cents: product.cost_price_cents,
         active: product.active,
+        bought_quantity: ledger.bought.get(product.id) ?? 0,
+        sold_quantity: ledger.sold.get(product.id) ?? 0,
       };
       if (!product.is_combo) return item;
       const components = pieces.filter((part) => part.combo_id === product.id);
       const available = components.length
         ? Math.min(...components.map((part) => Math.floor((stock.get(part.product_id) ?? 0) / part.quantity)))
         : 0;
-      return { ...item, stock_quantity: available };
+      return { ...item, stock_quantity: available, bought_quantity: 0, sold_quantity: 0 };
     }),
     lots: (lots ?? []) as StockLot[],
     movements: (movements ?? []) as StockMove[],
   };
+}
+
+function stockLedger(
+  products: { id: string; is_combo?: boolean }[],
+  parts: { combo_id: string; product_id: string; quantity: number }[],
+  purchases: { product_id: string | null; quantity: number }[],
+  sales: { product_id: string | null; quantity: number }[],
+) {
+  const combos = new Set(products.filter((product) => product.is_combo).map((product) => product.id));
+  const bought = new Map<string, number>();
+  const sold = new Map<string, number>();
+  for (const row of purchases) {
+    if (!row.product_id) continue;
+    bought.set(row.product_id, (bought.get(row.product_id) ?? 0) + row.quantity);
+  }
+  for (const row of sales) {
+    if (!row.product_id) continue;
+    if (combos.has(row.product_id)) {
+      for (const part of parts.filter((item) => item.combo_id === row.product_id)) {
+        sold.set(part.product_id, (sold.get(part.product_id) ?? 0) + row.quantity * part.quantity);
+      }
+    } else {
+      sold.set(row.product_id, (sold.get(row.product_id) ?? 0) + row.quantity);
+    }
+  }
+  return { bought, sold };
 }
 
 export type StockProduct = {
@@ -940,6 +974,8 @@ export type StockProduct = {
   avg_cost_cents: number;
   cost_price_cents: number;
   active: boolean;
+  bought_quantity?: number;
+  sold_quantity?: number;
 };
 
 export type StockLot = {
@@ -1064,6 +1100,7 @@ export async function accumulatedProfit() {
       supabase
         .from("sales")
         .select("id, total_cents, created_at, sale_items(product_id, product_name, quantity, total_cents)")
+        .is("cancelled_at", null)
         .order("created_at", { ascending: true })
         .range(start, end),
     ),

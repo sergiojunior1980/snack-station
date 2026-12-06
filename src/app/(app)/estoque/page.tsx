@@ -15,6 +15,8 @@ const reasons: Record<string, string> = {
   ajuste: "Ajuste",
   compra: "Compra",
   entrada: "Entrada",
+  venda: "Venda",
+  "estorno de venda": "Estorno de venda",
 };
 
 export default async function StockPage() {
@@ -29,7 +31,7 @@ export default async function StockPage() {
       <PageHero
         eyebrow="Estoque"
         title="Entrada, saída e custo médio"
-        description="Cada entrada nova pesa o custo pelo que já está no estoque. A saída segue a validade mais próxima."
+        description="O saldo é o que entrou nas compras menos o que saiu nas vendas. A saída segue a validade mais próxima."
       />
       {!ready ? (
         <EmptyState title="Estoque ainda não liberado" description="Rode o SQL 006_cash_and_stock.sql no Supabase para lançar entrada, saída e custo médio." />
@@ -41,7 +43,12 @@ export default async function StockPage() {
             {products.map((product) => (
               <article key={product.id} className="rounded-2xl border bg-card px-4 py-3">
                 <p className="font-medium">{product.name}</p>
-                <p className="mt-1 text-sm text-muted-foreground">{product.stock_quantity} em estoque</p>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  {product.stock_quantity} em estoque
+                  {product.bought_quantity || product.sold_quantity
+                    ? ` · ${product.bought_quantity ?? 0} comprados − ${product.sold_quantity ?? 0} vendidos`
+                    : ""}
+                </p>
                 <p className="mt-1 text-sm">Custo médio {formatBRL(product.avg_cost_cents)}</p>
               </article>
             ))}

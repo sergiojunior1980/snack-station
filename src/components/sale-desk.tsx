@@ -307,6 +307,7 @@ export type RecentSale = {
   payment_method: string;
   seller_name: string;
   created_at: string;
+  cancelled_at?: string | null;
   sale_items: { product_name: string; quantity: number }[] | null;
   sale_payments: { payment_method: string; amount_cents: number }[] | null;
 };
@@ -330,25 +331,32 @@ export function RecentSales({
           sales.map((sale) => {
             const items = sale.sale_items ?? [];
             const open = editing === sale.id;
+            const cancelled = Boolean(sale.cancelled_at);
             const payments = paymentSummary(sale, methods);
             return (
               <li key={sale.id} className="space-y-3 px-4 py-3">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <p className="text-sm">{items.map((item) => `${item.quantity}× ${item.product_name}`).join(", ")}</p>
+                    <p className={`text-sm ${cancelled ? "text-muted-foreground line-through" : ""}`}>
+                      {items.map((item) => `${item.quantity}× ${item.product_name}`).join(", ")}
+                    </p>
                     <p className="text-xs text-muted-foreground">
                       {sale.seller_name} · {formatDateTime(sale.created_at)}
+                      {cancelled && sale.cancelled_at ? ` · cancelada ${formatDateTime(sale.cancelled_at)}` : ""}
                     </p>
                     <p className="text-xs text-muted-foreground">{payments}</p>
                   </div>
                   <div className="flex items-center gap-2">
-                    <p className="font-medium">{formatBRL(sale.total_cents)}</p>
-                    <Button type="button" variant="outline" size="sm" onClick={() => setEditing(open ? null : sale.id)}>
-                      {open ? "Fechar" : "Editar"}
-                    </Button>
+                    {cancelled ? <Badge tone="high">Cancelada</Badge> : null}
+                    <p className={`font-medium ${cancelled ? "text-muted-foreground line-through" : ""}`}>{formatBRL(sale.total_cents)}</p>
+                    {cancelled ? null : (
+                      <Button type="button" variant="outline" size="sm" onClick={() => setEditing(open ? null : sale.id)}>
+                        {open ? "Fechar" : "Editar"}
+                      </Button>
+                    )}
                   </div>
                 </div>
-                {open ? (
+                {open && !cancelled ? (
                   <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-muted px-4 py-3">
                     <p className="text-sm text-muted-foreground">Cancele a venda para estornar o recebimento e devolver o estoque.</p>
                     <Button type="button" onClick={() => setCanceling(sale.id)}>
@@ -403,10 +411,10 @@ function CancelSaleDialog({ id, onClose, onDone }: { id: string; onClose: () => 
         <input type="hidden" name="id" value={id} />
         <p className="font-heading text-xl">Cancelar esta venda?</p>
         <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
-          <li>A venda some da lista, do painel e do financeiro.</li>
+          <li>A venda continua na lista, marcada como cancelada.</li>
           <li>O estoque dos itens vendidos volta, inclusive o dos produtos do combo.</li>
           <li>Se houve recebimento em dinheiro, esse valor sai do caixa esperado.</li>
-          <li>O cancelamento fica gravado na fita de caixa e vendas.</li>
+          <li>O cancelamento também fica na fita de caixa e vendas e no movimento de estoque.</li>
         </ul>
         {state?.error ? <p className="text-sm text-destructive">{state.error}</p> : null}
         <div className="flex flex-wrap gap-2">
